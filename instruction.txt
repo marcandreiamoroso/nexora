@@ -1,0 +1,8 @@
+SET java 17 to use:
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+java -version
+
+USE Java 17 for this appication
+always check if the pwrshell is running on java17
+

@@ -16,6 +16,10 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.net.HttpURLConnection
+import java.net.URL
 
 private val pending = ConcurrentHashMap<String, CompletableFuture<Pair<Int, String>>>()
 private val idCounter = AtomicLong()
@@ -40,7 +44,7 @@ class NexoraNetModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("NexoraNet")
 
-    Events("onDeviceFound", "onDeviceLost", "onError", "onRequest")
+    Events("onDeviceFound", "onDeviceLost", "onError", "onRequest", "onUploadProgress")
 
     Function("getLocalIpAddress") {
       findLocalIp()
@@ -48,7 +52,7 @@ class NexoraNetModule : Module() {
 
     Function("startServer") { port: Int ->
   server?.stop()
-  val s = NexoraServer(port) { req ->
+  val s = NexoraServer(port, context.applicationContext) { req ->
     val id = idCounter.incrementAndGet().toString()
     val future = CompletableFuture<Pair<Int, String>>()
     pending[id] = future
@@ -81,6 +85,88 @@ class NexoraNetModule : Module() {
       pending[id]?.complete(Pair(status, body))
       Unit
     }
+
+    Function("registerDownload") { id: String, uri: String, name: String, size: Double, mime: String, ttlSeconds: Int ->
+      server?.addTicket(
+        id,
+        DownloadTicket(uri, name, size.toLong(), mime, System.currentTimeMillis() + ttlSeconds * 1000L)
+      )
+      Unit
+    }
+
+    Function("registerUpload") { id: String, uri: String, size: Double, ttlSeconds: Int ->
+  server?.addUploadTicket(
+    id,
+    UploadTicket(uri, size.toLong(), System.currentTimeMillis() + ttlSeconds * 1000L)
+  )
+  Unit
+}
+
+// Name and size of a file chosen with the system picker.
+Function("getFileInfo") { uri: String ->
+  var name: String? = null
+  var size = -1L
+  context.contentResolver.query(
+    Uri.parse(uri),
+    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+    null, null, null
+  )?.use { c ->
+    if (c.moveToFirst()) {
+      val nameIndex = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+      val sizeIndex = c.getColumnIndex(OpenableColumns.SIZE)
+      if (nameIndex >= 0) name = c.getString(nameIndex)
+      if (sizeIndex >= 0 && !c.isNull(sizeIndex)) size = c.getLong(sizeIndex)
+    }
+  }
+  mapOf("name" to (name ?: ""), "size" to size.toDouble())
+}
+
+AsyncFunction("uploadFile") { id: String, url: String, fileUri: String, size: Double, promise: Promise ->
+  Thread {
+    try {
+      val total = size.toLong()
+      val conn = URL(url).openConnection() as HttpURLConnection
+      conn.requestMethod = "PUT"
+      conn.doOutput = true
+      conn.connectTimeout = 8000
+      conn.readTimeout = 60000
+      conn.setFixedLengthStreamingMode(total)
+      conn.setRequestProperty("Content-Type", "application/octet-stream")
+
+      val input = context.contentResolver.openInputStream(Uri.parse(fileUri))
+        ?: throw java.io.IOException("cannot read the chosen file")
+      input.use { source ->
+        conn.outputStream.use { out ->
+          val buffer = ByteArray(64 * 1024)
+          var sent = 0L
+          var lastEmit = 0L
+          while (true) {
+            val n = source.read(buffer)
+            if (n < 0) break
+            out.write(buffer, 0, n)
+            sent += n
+            val now = System.currentTimeMillis()
+            if (now - lastEmit > 200) {
+              lastEmit = now
+              sendEvent(
+                "onUploadProgress",
+                bundleOf("id" to id, "sent" to sent.toDouble(), "total" to total.toDouble())
+              )
+            }
+          }
+        }
+      }
+
+      val code = conn.responseCode
+      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+      val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+      conn.disconnect()
+      promise.resolve(mapOf("status" to code, "body" to text))
+    } catch (e: Exception) {
+      promise.reject("ERR_UPLOAD", e.message ?: "Upload failed", e)
+    }
+  }.start()
+}
 
     Function("stopServer") {
       server?.stop()

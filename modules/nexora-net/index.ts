@@ -72,3 +72,44 @@ export function stopServer(): void {
 export function isServerRunning(): boolean {
   return NexoraNet.isServerRunning();
 }
+
+// size = null when unknown. The ticket works once and expires after ttlSeconds.
+export function registerDownload(
+  id: string,
+  uri: string,
+  name: string,
+  size: number | null,
+  mime: string,
+  ttlSeconds: number,
+): void {
+  NexoraNet.registerDownload(id, uri, name, size ?? -1, mime, ttlSeconds);
+}
+
+export function registerUpload(
+  id: string,
+  uri: string,
+  size: number,
+  ttlSeconds: number,
+): void {
+  NexoraNet.registerUpload(id, uri, size, ttlSeconds);
+}
+
+// Name and size (in bytes) of a file chosen with the system picker. size is -1 if unknown.
+export function getFileInfo(uri: string): { name: string; size: number } {
+  return NexoraNet.getFileInfo(uri);
+}
+
+export function uploadFile(
+  id: string,
+  url: string,
+  fileUri: string,
+  size: number,
+): Promise<{ status: number; body: string }> {
+  return NexoraNet.uploadFile(id, url, fileUri, size);
+}
+
+export function addUploadProgressListener(
+  cb: (e: { id: string; sent: number; total: number }) => void,
+) {
+  return NexoraNet.addListener("onUploadProgress", cb);
+}

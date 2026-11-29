@@ -47,7 +47,7 @@ export function validateName(name: string): string | null {
 }
 
 // "photo.jpg" -> "photo (1).jpg" -> "photo (2).jpg" ... if the name is taken.
-function uniqueName(dir: Directory, name: string): string {
+export function uniqueName(dir: Directory, name: string): string {
   const existing = new Set(dir.list().map((i) => i.name.toLowerCase()));
   if (!existing.has(name.toLowerCase())) return name;
 
